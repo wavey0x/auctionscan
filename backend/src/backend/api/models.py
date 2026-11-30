@@ -538,8 +538,16 @@ class TxResolveDestination(BaseModel):
     round_id: int | None = None
 
 
+class TxKickMatch(BaseModel):
+    chain_id: int
+    auction_address: str
+    round_id: int
+    from_token_symbol: str | None
+
+
 class TxResolveResponse(BaseModel):
     normalized_tx_hash: str | None = None
     outcome: Literal["resolved", "ambiguous", "not_found", "invalid"]
     kind: Literal["take", "kick", "deployment"] | None = None
     destination: TxResolveDestination | None = None
+    kick_matches: list[TxKickMatch]

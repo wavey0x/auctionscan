@@ -666,6 +666,7 @@ def test_api_tx_resolve_routes_take_kick_deployment_invalid_and_not_found(tmp_pa
         "normalized_tx_hash": _tx_hash(4),
         "outcome": "resolved",
         "kind": "take",
+        "kick_matches": [],
         "destination": {
             "kind": "round",
             "chain_id": 1,
@@ -687,6 +688,7 @@ def test_api_tx_resolve_routes_take_kick_deployment_invalid_and_not_found(tmp_pa
         "normalized_tx_hash": _tx_hash(3),
         "outcome": "resolved",
         "kind": "kick",
+        "kick_matches": [],
         "destination": {
             "kind": "round",
             "chain_id": 1,
@@ -703,6 +705,7 @@ def test_api_tx_resolve_routes_take_kick_deployment_invalid_and_not_found(tmp_pa
         "normalized_tx_hash": _tx_hash(1),
         "outcome": "resolved",
         "kind": "deployment",
+        "kick_matches": [],
         "destination": {
             "kind": "auction",
             "chain_id": 1,
@@ -719,6 +722,7 @@ def test_api_tx_resolve_routes_take_kick_deployment_invalid_and_not_found(tmp_pa
         "normalized_tx_hash": None,
         "outcome": "invalid",
         "kind": None,
+        "kick_matches": [],
         "destination": None,
     }
 
@@ -728,6 +732,7 @@ def test_api_tx_resolve_routes_take_kick_deployment_invalid_and_not_found(tmp_pa
         "normalized_tx_hash": _tx_hash(99),
         "outcome": "not_found",
         "kind": None,
+        "kick_matches": [],
         "destination": None,
     }
 
@@ -780,6 +785,7 @@ def test_api_tx_resolve_applies_priority_and_ambiguity_rules(tmp_path):
         "normalized_tx_hash": _tx_hash(8),
         "outcome": "ambiguous",
         "kind": "take",
+        "kick_matches": [],
         "destination": None,
     }
 
@@ -789,6 +795,10 @@ def test_api_tx_resolve_applies_priority_and_ambiguity_rules(tmp_path):
         "normalized_tx_hash": _tx_hash(9),
         "outcome": "ambiguous",
         "kind": "kick",
+        "kick_matches": [
+            {"chain_id": 1, "auction_address": checksum_address(DEFAULT_AUCTION), "round_id": 2, "from_token_symbol": "FROM"},
+            {"chain_id": 1, "auction_address": checksum_address(SECOND_AUCTION), "round_id": 3, "from_token_symbol": "FROM"},
+        ],
         "destination": None,
     }
 
@@ -798,6 +808,7 @@ def test_api_tx_resolve_applies_priority_and_ambiguity_rules(tmp_path):
         "normalized_tx_hash": _tx_hash(10),
         "outcome": "resolved",
         "kind": "deployment",
+        "kick_matches": [],
         "destination": {
             "kind": "auction",
             "chain_id": 1,

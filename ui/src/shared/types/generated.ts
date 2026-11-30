@@ -1337,6 +1337,17 @@ export interface components {
             /** Tokens */
             tokens: components["schemas"]["TokenModel"][];
         };
+        /** TxKickMatch */
+        TxKickMatch: {
+            /** Auction Address */
+            auction_address: string;
+            /** Chain Id */
+            chain_id: number;
+            /** From Token Symbol */
+            from_token_symbol: string | null;
+            /** Round Id */
+            round_id: number;
+        };
         /** TxResolveDestination */
         TxResolveDestination: {
             /** Auction Address */
@@ -1356,6 +1367,8 @@ export interface components {
         /** TxResolveResponse */
         TxResolveResponse: {
             destination?: components["schemas"]["TxResolveDestination"] | null;
+            /** Kick Matches */
+            kick_matches: components["schemas"]["TxKickMatch"][];
             /** Kind */
             kind?: ("take" | "kick" | "deployment") | null;
             /** Normalized Tx Hash */

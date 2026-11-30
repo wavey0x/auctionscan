@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from ..cache_policy import PERSISTED, set_cache_policy
 from ..db import Database
-from ..models import TxResolveDestination, TxResolveResponse
+from ..models import TxKickMatch, TxResolveDestination, TxResolveResponse
 from ..queries import resolve_transaction
 from ..serializers import checksum_address
 
@@ -54,4 +54,9 @@ def resolve_tx(
         outcome=str(payload["outcome"]),
         kind=str(payload["kind"]) if payload.get("kind") is not None else None,
         destination=destination,
+        kick_matches=[
+            TxKickMatch(chain_id=row["chain_id"], auction_address=checksum_address(row["auction_address"]),
+                        round_id=row["round_id"], from_token_symbol=row["from_token_symbol"])
+            for row in payload.get("kick_matches", ())
+        ],
     )

@@ -1,14 +1,16 @@
 
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import App from "./App";
 import { api } from "../shared/api/client";
 import type { RoundListItem } from "../shared/types/api";
 
-vi.mock("../shared/api/client", () => ({
+vi.mock("../shared/api/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../shared/api/client")>(),
   api: {
     getRounds: vi.fn(),
+    resolveTransaction: vi.fn(),
     getChains: vi.fn().mockResolvedValue({ chains: {} }),
     getHealth: vi.fn().mockResolvedValue({ chains: [] }),
     search: vi.fn().mockResolvedValue({ query: "", results: [], total: 0 }),
@@ -69,5 +71,31 @@ it("refreshes visible rounds without navigation or a window-focus event", async 
     expect(api.getRounds).toHaveBeenCalledTimes(3);
   } finally {
     view.unmount();
+  }
+});
+
+it("opens all rounds from a batched stage transaction selected in search", async () => {
+  const hash = round.occurrence.tx_hash;
+  const address = round.auction_address;
+  vi.mocked(api.search).mockResolvedValue({
+    query: hash, total: 1, results: [{ type: "kick_transaction", chain_id: 1, address_or_hash: hash, metadata: { round_id: 7 } }],
+  });
+  vi.mocked(api.resolveTransaction).mockResolvedValue({
+    normalized_tx_hash: hash, outcome: "ambiguous", kind: "kick", destination: null,
+    kick_matches: [
+      { chain_id: 1, auction_address: address, round_id: 7, from_token_symbol: "USDC" },
+      { chain_id: 1, auction_address: address, round_id: 8, from_token_symbol: "WETH" },
+    ],
+  });
+  window.history.replaceState(null, "", `/search?q=${hash}`);
+  const view = render(<App />);
+  try {
+    fireEvent.click(await screen.findByText("Round 7"));
+    await screen.findByRole("heading", { name: "Rounds in this transaction" });
+    expect(screen.getByRole("link", { name: /USDC R7/ }).getAttribute("href")).toContain(`/round/1/${address}/7`);
+    expect(screen.getByRole("link", { name: /WETH R8/ }).getAttribute("href")).toContain(`/round/1/${address}/8`);
+  } finally {
+    view.unmount();
+    window.history.replaceState(null, "", "/");
   }
 });

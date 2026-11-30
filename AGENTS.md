@@ -248,8 +248,10 @@ until then, and nothing that lists or counts rounds holds it: `/api/rounds`
 under every filter and order, with its `total` and `status_counts` (so `all`
 is the number of rows the list pages through), `/api/stats`, an auction's
 `total_rounds` and `latest_activity_at`, and a version's `round_count`.
-`listed_rounds` in the API's `queries.py` is the one condition they share;
-use it for any new list or count of rounds. `scheduled` is not a list filter
+`_LISTED_ROUNDS` in the API's `queries.py` is the one condition they share;
+use it for any new list or count of rounds. A lot recovered before opening
+never enters the feed unless restaged. A transaction that staged several
+lots offers a direct round link for each one. `scheduled` is not a list filter
 and has no count. The round is still reached directly, by
 `/api/rounds/{chain_id}/{auction_address}/{round_id}`, transaction resolve and
 search, and the drawer shows it as Upcoming. When indexed time crosses the

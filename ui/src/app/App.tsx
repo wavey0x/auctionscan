@@ -64,7 +64,7 @@ function AppRoutes() {
           };
         })()
       : null;
-  const backgroundLocation = routeState?.backgroundLocation ?? synthesizedBackgroundLocation ?? undefined;
+  const backgroundLocation = roundMatch ? routeState?.backgroundLocation ?? synthesizedBackgroundLocation : null;
   const openRound = useMemo<OpenRound | null>(() => {
     if (!roundMatch) return null;
     const chainId = Number(roundMatch.params.chainId);

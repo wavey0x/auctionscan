@@ -872,6 +872,15 @@ def test_api_lists_a_round_once_its_window_opens(tmp_path):
     found = client.get("/api/search", params={"q": stage_tx}).json()["results"]
     assert [(item["type"], item["metadata"]["round_id"]) for item in found] == [("kick_transaction", 3)]
 
+    # A recovery can close a lot before it opens. Only a later restage can open it.
+    writer.transaction(lambda conn: apply_batch(conn, [_recovered(52, 852, WETH, 2 * WAD)]))
+    assert client.get(f"/api/rounds/1/{BURNER}/4").json()["round"]["status"] == "settled"
+    assert listed() == opened
+    assert listed(status="settled")[1] == 0
+    assert round_counts() == (2, 1, 2, [2], [2])
+    writer.transaction(lambda conn: apply_batch(conn, [_staged(53, 853, WETH, WAD, starts_at=opens_at, restage=True)]))
+    assert listed() == opened
+
     # When indexed time reaches the window, the same requests return its rounds as live.
     writer.transaction(lambda conn: reconcile_round_statuses(conn, 1, opens_at))
     assert listed() == ([4, 3, 2, 1], 4, counts(live=2, sold_out=1, expired=1))

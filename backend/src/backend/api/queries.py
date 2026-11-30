@@ -157,16 +157,9 @@ _TIME_WINDOW_SECONDS: dict[str, int] = {
 }
 
 
-# A round enters the lists when its window opens. A lot staged ahead of its
-# window is stored as `scheduled` until then, and nothing that lists or counts
-# rounds holds it: it is reached by its own link, a transaction or search.
 LISTED_ROUND_STATUSES: tuple[str, ...] = ("live", "sold_out", "expired", "settled")
-
-
-def listed_rounds(alias: str) -> str:
-    """The rounds a list or a count may hold, as a condition on a `rounds` alias."""
-    statuses = ", ".join(f"'{status}'" for status in LISTED_ROUND_STATUSES)
-    return f"{alias}.status IN ({statuses})"
+# A lot recovered before its window never opened. A restage clears settled_at.
+_LISTED_ROUNDS = "r.status != 'scheduled' AND (r.settled_at IS NULL OR r.settled_at >= r.kicked_at)"
 
 
 def _time_window_cutoff(time_window: str | None) -> int | None:
@@ -232,7 +225,7 @@ def build_round_filters(
     kicked_from: date | None = None,
     kicked_to: date | None = None,
 ) -> tuple[str, list[Any]]:
-    clauses = [f" WHERE {listed_rounds('r')}"]
+    clauses = [f" WHERE {_LISTED_ROUNDS}"]
     params: list[Any] = []
     if chain_id is not None:
         clauses.append(" AND r.chain_id = ?")
@@ -494,7 +487,7 @@ def list_auction_versions(conn: sqlite3.Connection, *, chain_id: int | None) -> 
           LEFT JOIN rounds r
             ON r.chain_id = a.chain_id
            AND r.auction_address = a.auction_address
-           AND {listed_rounds("r")}
+           AND {_LISTED_ROUNDS}
          WHERE (? IS NULL OR a.chain_id = ?)
            AND a.version IS NOT NULL
            AND a.version != ''
@@ -531,7 +524,7 @@ def list_auctions(
                    COALESCE(SUM(r.take_count), 0) AS total_takes,
                    MAX({_activity_expr()}) AS latest_activity_at
               FROM rounds r
-             WHERE {listed_rounds("r")}
+             WHERE {_LISTED_ROUNDS}
              GROUP BY r.chain_id, r.auction_address
         )
         SELECT a.chain_id,
@@ -601,7 +594,7 @@ def get_auction_activity(
         f"""
         SELECT r.paid_amount_raw, r.paid_take_count, r.take_count
           FROM rounds r
-         WHERE r.chain_id = ? AND r.auction_address = ? AND {listed_rounds("r")}
+         WHERE r.chain_id = ? AND r.auction_address = ? AND {_LISTED_ROUNDS}
         """,
         (chain_id, auction_norm),
     ).fetchall()
@@ -1068,10 +1061,11 @@ def resolve_transaction(conn: sqlite3.Connection, *, tx_hash: str, chain_id: int
 
     kick_rows = conn.execute(
         """
-        SELECT DISTINCT chain_id, auction_address, round_id
-          FROM round_param_snapshot
-         WHERE LOWER(snapshot_tx_hash) = ?
-         ORDER BY chain_id ASC, auction_address ASC, round_id ASC
+        SELECT s.chain_id, s.auction_address, s.round_id, ft.symbol AS from_token_symbol
+          FROM round_param_snapshot s
+          LEFT JOIN tokens ft ON ft.chain_id = s.chain_id AND ft.token_address = s.from_token
+         WHERE s.snapshot_tx_hash = ?
+         ORDER BY s.chain_id, s.snapshot_log_index
         """,
         (normalized_tx_hash,),
     ).fetchall()
@@ -1089,6 +1083,7 @@ def resolve_transaction(conn: sqlite3.Connection, *, tx_hash: str, chain_id: int
             "outcome": "ambiguous",
             "kind": "kick",
             "destination": None,
+            "kick_matches": kick_rows,
         }
 
     deployment_rows = conn.execute(

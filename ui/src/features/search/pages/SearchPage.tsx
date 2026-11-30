@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
-import { api } from "../../../shared/api/client";
+import { ApiError, api } from "../../../shared/api/client";
 import { formatCompactDateTime, formatDateTime } from "../../../shared/lib/format";
 import { linkRowKeyDown } from "../../../shared/lib/openRound";
 import { handleRowNavigation } from "../../../shared/lib/rowNavigation";
@@ -52,10 +52,12 @@ export default function SearchPage() {
 
   const directRoundQuery = useQuery({
     queryKey: ["round-position-lookup", directRoundMatch],
-    queryFn: ({ signal }) => api.getRounds({ chain_id: directRoundMatch!.chainId, auction_address: directRoundMatch!.auctionAddress, round_id: directRoundMatch!.roundId, limit: 1 }, signal),
+    // Asked of the round itself: the lists leave out a round still waiting for its window.
+    queryFn: ({ signal }) => api.getRoundDetail(directRoundMatch!.chainId, directRoundMatch!.auctionAddress, directRoundMatch!.roundId, signal),
     enabled: Boolean(directRoundMatch),
   });
-  const directRound = directRoundQuery.data?.rounds[0];
+  const directRoundMissing = directRoundQuery.error instanceof ApiError && directRoundQuery.error.status === 404;
+  const directRound = directRoundMissing ? undefined : directRoundQuery.data?.round;
 
   const searchQuery = useQuery({
     queryKey: ["search", query],
@@ -94,9 +96,9 @@ export default function SearchPage() {
         </button>
       </form>
 
-      {directRoundMatch && directRoundQuery.isError && !directRoundQuery.data && <RequestError message="Unable to look up this round." onRetry={() => { void directRoundQuery.refetch(); }} />}
+      {directRoundMatch && directRoundQuery.isError && !directRoundMissing && !directRoundQuery.data && <RequestError message="Unable to look up this round." onRetry={() => { void directRoundQuery.refetch(); }} />}
       {directRoundMatch && directRoundQuery.isLoading && <div className="text-data text-tertiary">Looking up round…</div>}
-      {directRoundMatch && directRoundQuery.data && !directRound && <EmptyState title="Round not found" />}
+      {directRoundMatch && directRoundMissing && <EmptyState title="Round not found" />}
       {directRoundMatch && directRound ? (
         <section className="card card-clip">
           <div className="card-title"><span>Direct round workspace</span></div>

@@ -6,7 +6,8 @@ from pydantic import BaseModel
 
 
 RoundStatus = Literal["scheduled", "live", "sold_out", "expired", "settled"]
-RoundStatusFilter = Literal["all", "scheduled", "live", "sold_out", "expired", "settled"]
+# What a list can be narrowed to: a round is listed once its window has opened.
+RoundStatusFilter = Literal["all", "live", "sold_out", "expired", "settled"]
 Protocol = Literal["yearn", "curve"]
 ProtocolFilter = Literal["all", "yearn", "curve"]
 TimeWindowFilter = Literal["all", "24h", "7d", "30d", "90d"]
@@ -199,10 +200,9 @@ class RoundListItem(BaseModel):
 
 
 class RoundStatusCounts(BaseModel):
-    """Rounds matching every list filter except status, by stored status."""
+    """Listed rounds matching every list filter except status, by stored status."""
 
     all: int
-    scheduled: int
     live: int
     sold_out: int
     expired: int

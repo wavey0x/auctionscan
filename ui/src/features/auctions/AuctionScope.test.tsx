@@ -39,7 +39,7 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.spyOn(api, "getAuction").mockResolvedValue(details);
   // The pager follows the page the response says it holds, so the stub answers with the page asked for.
-  vi.spyOn(api, "getRounds").mockImplementation(async (params) => ({ as_of: {}, rounds: [round], total: 21, status_counts: { all: 21, scheduled: 0, live: 0, sold_out: 0, expired: 0, settled: 21 }, page: params.page ?? 1, per_page: 20, has_next: true }));
+  vi.spyOn(api, "getRounds").mockImplementation(async (params) => ({ as_of: {}, rounds: [round], total: 21, status_counts: { all: 21, live: 0, sold_out: 0, expired: 0, settled: 21 }, page: params.page ?? 1, per_page: 20, has_next: true }));
   vi.spyOn(api, "getAuctionTakes").mockResolvedValue({ as_of: {}, takes: [take], available_price_sources: [] });
   vi.spyOn(api, "getTake").mockResolvedValue(take);
   vi.spyOn(api, "getChains").mockResolvedValue({ chains: {}, count: 0 });

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import replace
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -698,7 +700,7 @@ def test_api_lists_burner_rounds_with_protocol_and_floor(tmp_path):
     client = TestClient(create_app(db_path=str(path)))
 
     curve = client.get("/api/rounds", params={"protocol": "curve"}).json()
-    assert curve["status_counts"] == {"all": 2, "scheduled": 0, "live": 1, "sold_out": 1, "expired": 0, "settled": 0}
+    assert curve["status_counts"] == {"all": 2, "live": 1, "sold_out": 1, "expired": 0, "settled": 0}
     by_round = {item["round_id"]: item for item in curve["rounds"]}
     usdc = by_round[1]
     assert (usdc["protocol"], usdc["version"], usdc["status"]) == ("curve", "curve-1", "sold_out")
@@ -807,19 +809,75 @@ def test_api_narrows_taker_totals_to_one_protocol(tmp_path):
     assert client.get("/api/takers", params={"protocol": "other"}).status_code == 422
 
 
-def test_api_counts_rounds_waiting_for_their_window(tmp_path):
+def test_api_lists_a_round_once_its_window_opens(tmp_path):
     path = tmp_path / "curve.sqlite3"
-    writer = Writer(str(path))
-    _seed_week(writer)
-    writer.transaction(lambda conn: update_sync_state(
-        conn, chain_id=1, network_name="ethereum", latest_rpc_head=200, confirmed_head=200,
-        last_confirmed_processed=200, last_live_processed=200, health="ok",
-    ))
+    writer = _seed_api(path)  # This week's lots: USDC sold, WETH still open.
+    # Next week's lots are staged a day ahead of their window.
+    opens_at = int(time.time()) + DAY
+    opening_day = datetime.fromtimestamp(opens_at, timezone.utc).date().isoformat()
+    writer.transaction(lambda conn: apply_batch(conn, [
+        _staged(50, 850, USDC, 900 * 10**6, starts_at=opens_at),
+        _staged(51, 851, WETH, 2 * WAD, starts_at=opens_at),
+    ]))
+    assert _statuses(writer) == {1: "sold_out", 2: "live", 3: "scheduled", 4: "scheduled"}
+    stage_tx = f"0x{50:064x}"
     client = TestClient(create_app(db_path=str(path)))
-    scheduled = client.get("/api/rounds", params={"status": "scheduled"}).json()
-    assert scheduled["total"] == 2
-    assert {item["status"] for item in scheduled["rounds"]} == {"scheduled"}
-    assert not any(item["is_active"] for item in scheduled["rounds"])
+
+    def listed(**params):
+        payload = client.get("/api/rounds", params=params).json()
+        assert payload["has_next"] is False
+        return [item["round_id"] for item in payload["rounds"]], payload["total"], payload["status_counts"]
+
+    def counts(live=0, sold_out=0, expired=0):
+        return {"all": live + sold_out + expired, "live": live, "sold_out": sold_out, "expired": expired, "settled": 0}
+
+    # The rows, the total and the counts hold the opened rounds alone, however
+    # the list is narrowed: the staged lots would match every one of these.
+    opened = ([2, 1], 2, counts(live=1, sold_out=1))
+    assert listed() == opened
+    assert listed(chain_id=1, auction_address=BURNER) == opened
+    assert listed(protocol="curve") == opened
+    assert listed(version="curve-1") == opened
+    assert listed(pair="USDC") == ([1], 1, counts(sold_out=1))
+    assert listed(kicked_from=opening_day) == ([], 0, counts())
+    assert listed(time_window="24h") == ([], 0, counts())
+    assert listed(tx_hash=stage_tx) == ([], 0, counts())
+    assert listed(chain_id=1, auction_address=BURNER, round_id=3) == ([], 0, counts())
+    for sort_by in ("kicked", "value", "pnl_percent", "pnl_usd"):
+        rounds, total, status_counts = listed(sort_by=sort_by)
+        assert (sorted(rounds), total, status_counts) == ([1, 2], 2, opened[2])
+    assert client.get("/api/rounds", params={"status": "scheduled"}).status_code == 422
+
+    # Every other count of rounds follows the list.
+    def round_counts():
+        stats = client.get("/api/stats", params={"time_window": "all"}).json()
+        auction = client.get(f"/api/auctions/{BURNER}", params={"chain_id": 1}).json()
+        auctions = client.get("/api/auctions").json()["auctions"]
+        versions = client.get("/api/auction-versions").json()["versions"]
+        return (
+            stats["rounds"], stats["live_rounds"], auction["activity"]["total_rounds"],
+            [item["total_rounds"] for item in auctions], [item["round_count"] for item in versions],
+        )
+
+    assert round_counts() == (2, 1, 2, [2], [2])
+    assert client.get("/api/stats", params={"time_window": "24h"}).json()["rounds"] == 0
+    latest = client.get("/api/auctions").json()["auctions"][0]["latest_activity_at"]
+    assert datetime.fromisoformat(latest.replace("Z", "+00:00")).timestamp() == WEEK_ONE + DAY
+
+    # A staged lot is still stored, and reached by its own link, its transaction and search.
+    detail = client.get(f"/api/rounds/1/{BURNER}/3").json()["round"]
+    assert (detail["status"], detail["is_active"], detail["initial_available"]) == ("scheduled", False, "900")
+    resolved = client.get(f"/api/tx/{stage_tx}/resolve").json()
+    assert (resolved["outcome"], resolved["kind"], resolved["destination"]["round_id"]) == ("resolved", "kick", 3)
+    found = client.get("/api/search", params={"q": stage_tx}).json()["results"]
+    assert [(item["type"], item["metadata"]["round_id"]) for item in found] == [("kick_transaction", 3)]
+
+    # When indexed time reaches the window, the same requests return its rounds as live.
+    writer.transaction(lambda conn: reconcile_round_statuses(conn, 1, opens_at))
+    assert listed() == ([4, 3, 2, 1], 4, counts(live=2, sold_out=1, expired=1))
+    assert listed(kicked_from=opening_day) == ([4, 3], 2, counts(live=2))
+    assert listed(tx_hash=stage_tx) == ([3], 1, counts(live=1))
+    assert round_counts() == (4, 2, 4, [4], [4])
 
 
 @pytest.mark.parametrize("from_decimals, raw, expected", [(6, 10**30, 10**18), (18, 7 * 10**17, 7 * 10**17)])

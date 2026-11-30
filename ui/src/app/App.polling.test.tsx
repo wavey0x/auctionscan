@@ -41,7 +41,7 @@ afterEach(() => vi.useRealTimers());
 
 it("refreshes visible rounds without navigation or a window-focus event", async () => {
   vi.useFakeTimers();
-  const response = { as_of: {}, rounds: [round], total: 1, status_counts: { all: 1, scheduled: 0, live: 1, sold_out: 0, expired: 0, settled: 0 }, page: 1, per_page: 15, has_next: false };
+  const response = { as_of: {}, rounds: [round], total: 1, status_counts: { all: 1, live: 1, sold_out: 0, expired: 0, settled: 0 }, page: 1, per_page: 15, has_next: false };
   vi.mocked(api.getRounds).mockResolvedValue(response);
   const view = render(<App />);
   try {
@@ -54,6 +54,19 @@ it("refreshes visible rounds without navigation or a window-focus event", async 
     expect(screen.getAllByText("500 AFTER").length).toBeGreaterThan(0);
     expect(screen.queryAllByText("500 BEFORE")).toHaveLength(0);
     expect(api.getRounds).toHaveBeenCalledTimes(2);
+
+    // A round whose window has opened arrives the same way: the next refresh lists it as live.
+    vi.mocked(api.getRounds).mockResolvedValue({
+      ...response, total: 2, status_counts: { ...response.status_counts, all: 2, live: 2 },
+      rounds: [
+        { ...round, round_id: 2, from_token_symbol: "OPENED", occurrence: { ...round.occurrence, log_index: 1 } },
+        { ...round, from_token_symbol: "AFTER" },
+      ],
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
+    expect(screen.getAllByText("500 OPENED").length).toBeGreaterThan(0);
+    expect(screen.getByText("2 matching rounds")).toBeTruthy();
+    expect(api.getRounds).toHaveBeenCalledTimes(3);
   } finally {
     view.unmount();
   }

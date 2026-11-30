@@ -91,6 +91,10 @@ Dark is the default theme; the toggle stores `ui_next_color_mode`.
 The rounds list has no summary strip, totals or totals-window selector. Everything that filters
 its rows is a chip group on one line: there are no tabs.
 
+A round enters the lists when its window opens. A lot staged ahead of its window is not a row, no
+count or total includes it, and nothing stands in for it. It still opens in the drawer from its own
+link, its transaction or search, and once its window opens the next refresh lists it as Live.
+
 A filter offers only what is worth isolating, and only where there is a choice to make:
 
 - **Status** has three keys, each wearing its status mark and carrying its count: Live, Sold and
@@ -98,7 +102,7 @@ A filter offers only what is worth isolating, and only where there is a choice t
   API keeps the stored name (`sold_out`). They are what is open now, what cleared and what failed to. The mark is the one the rows
   carry, held still: only a row's live mark moves. No single count reads as the total: on Curve,
   where most weekly lots are dust that never sells, Expired outnumbers Sold. Upcoming and Settled
-  are not filters; an upcoming round leads the unfiltered list and a settled one stays in it.
+  are not filters: a settled round stays in the unfiltered list, and an upcoming one is in no list.
 - **Protocol** (Yearn, Curve; URL `protocol`, API `protocol=all|yearn|curve`) follows. Curve has
   one burner per chain selling every fee token, so its rows name the auction `Curve burner`
   rather than repeat one address.
@@ -190,8 +194,7 @@ keep their row's tone: live green, expired amber, everything else neutral. An ea
 
 Every row of a meter column carries the meter, whatever its status. Where an indicator already
 says something, no text is added to narrate it: an expired round is a full amber time bar, and what
-its lot did is read from the sold view, the Received and PnL columns, or the drawer. An upcoming
-round's time meter is empty.
+its lot did is read from the sold view, the Received and PnL columns, or the drawer.
 
 ## Round drawer
 
@@ -281,7 +284,7 @@ off.
   The takers ranking is the exception: its volume is a bare figure with the coverage on hover only,
   because a note that sits on most rows of a ranking marks nothing.
 - Dense tables show relative ages (`4h ago`) or `MMM d HH:mm`; the full timestamp is in the title.
-  An upcoming round's Kicked cell reads forward (`in 6h`).
+  A window that has not opened yet reads forward (`in 6h`).
 - Version badges are small bordered marks with a `v` prefix; Curve's burner shows its version id, `curve-1`,
   because its name is already beside it.
 - Token logos are backend-driven; unknown tokens use the shared fallback logo.

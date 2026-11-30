@@ -157,7 +157,16 @@ _TIME_WINDOW_SECONDS: dict[str, int] = {
 }
 
 
-ROUND_STATUSES: tuple[str, ...] = ("scheduled", "live", "sold_out", "expired", "settled")
+# A round enters the lists when its window opens. A lot staged ahead of its
+# window is stored as `scheduled` until then, and nothing that lists or counts
+# rounds holds it: it is reached by its own link, a transaction or search.
+LISTED_ROUND_STATUSES: tuple[str, ...] = ("live", "sold_out", "expired", "settled")
+
+
+def listed_rounds(alias: str) -> str:
+    """The rounds a list or a count may hold, as a condition on a `rounds` alias."""
+    statuses = ", ".join(f"'{status}'" for status in LISTED_ROUND_STATUSES)
+    return f"{alias}.status IN ({statuses})"
 
 
 def _time_window_cutoff(time_window: str | None) -> int | None:
@@ -223,7 +232,7 @@ def build_round_filters(
     kicked_from: date | None = None,
     kicked_to: date | None = None,
 ) -> tuple[str, list[Any]]:
-    clauses = [" WHERE 1 = 1"]
+    clauses = [f" WHERE {listed_rounds('r')}"]
     params: list[Any] = []
     if chain_id is not None:
         clauses.append(" AND r.chain_id = ?")
@@ -312,7 +321,11 @@ def list_rounds(
     kicked_to: date | None = None,
     sort_by: str = "kicked",
 ) -> tuple[int, dict[str, int], list[sqlite3.Row]]:
-    """Return the matching total, counts by status under the other filters, and one page of rows."""
+    """Return the matching total, counts by status under the other filters, and one page of rows.
+
+    The counts cover the statuses a list holds, so `all` is the number of rows
+    the unfiltered list pages through.
+    """
     filters = {
         "chain_id": chain_id,
         "auction_address": auction_address,
@@ -326,11 +339,10 @@ def list_rounds(
         "kicked_to": kicked_to,
     }
     unfiltered_sql, unfiltered_params = build_round_filters(status=None, **filters)
-    counts = dict.fromkeys(ROUND_STATUSES, 0)
+    counts = dict.fromkeys(LISTED_ROUND_STATUSES, 0)
     count_sql = f"SELECT r.status AS status, COUNT(*) AS count {_round_from_clause()} {unfiltered_sql} GROUP BY r.status"
     for row in conn.execute(count_sql, unfiltered_params):
-        if row["status"] in counts:
-            counts[row["status"]] = int(row["count"])
+        counts[row["status"]] = int(row["count"])
     counts["all"] = sum(counts.values())
     total = counts.get(status or "all", 0)
     where_sql, params = build_round_filters(status=status, **filters)
@@ -474,7 +486,7 @@ def get_auction(conn: sqlite3.Connection, *, chain_id: int, auction_address: str
 
 
 def list_auction_versions(conn: sqlite3.Connection, *, chain_id: int | None) -> list[sqlite3.Row]:
-    sql = """
+    sql = f"""
         SELECT a.version,
                COUNT(DISTINCT a.chain_id || ':' || a.auction_address) AS auction_count,
                COUNT(r.round_id) AS round_count
@@ -482,6 +494,7 @@ def list_auction_versions(conn: sqlite3.Connection, *, chain_id: int | None) -> 
           LEFT JOIN rounds r
             ON r.chain_id = a.chain_id
            AND r.auction_address = a.auction_address
+           AND {listed_rounds("r")}
          WHERE (? IS NULL OR a.chain_id = ?)
            AND a.version IS NOT NULL
            AND a.version != ''
@@ -512,13 +525,14 @@ def list_auctions(
     total = int(conn.execute(count_sql, params).fetchone()["count"])
     sql = f"""
         WITH round_rollup AS (
-            SELECT chain_id,
-                   auction_address,
+            SELECT r.chain_id,
+                   r.auction_address,
                    COUNT(*) AS total_rounds,
-                   COALESCE(SUM(take_count), 0) AS total_takes,
-                   MAX(COALESCE(last_take_at, end_at, kicked_at)) AS latest_activity_at
-              FROM rounds
-             GROUP BY chain_id, auction_address
+                   COALESCE(SUM(r.take_count), 0) AS total_takes,
+                   MAX({_activity_expr()}) AS latest_activity_at
+              FROM rounds r
+             WHERE {listed_rounds("r")}
+             GROUP BY r.chain_id, r.auction_address
         )
         SELECT a.chain_id,
                a.auction_address,
@@ -584,10 +598,10 @@ def get_auction_activity(
 ) -> dict[str, Any]:
     auction_norm = normalize_address(auction_address)
     round_rows = conn.execute(
-        """
-        SELECT paid_amount_raw, paid_take_count, take_count
-          FROM rounds
-         WHERE chain_id = ? AND auction_address = ?
+        f"""
+        SELECT r.paid_amount_raw, r.paid_take_count, r.take_count
+          FROM rounds r
+         WHERE r.chain_id = ? AND r.auction_address = ? AND {listed_rounds("r")}
         """,
         (chain_id, auction_norm),
     ).fetchall()

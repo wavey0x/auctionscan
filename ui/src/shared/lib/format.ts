@@ -229,7 +229,7 @@ export function renderKickedValue(value: string, mode: KickedDisplayMode): strin
   }
   const relative = formatCompactRelativeTime(value);
   if (relative === "now" || relative === "—") return relative;
-  // A scheduled round's window opens later.
+  // A window that has not opened yet reads forward.
   const date = parseTimestamp(value);
   return date && date.getTime() > Date.now() ? `in ${relative}` : `${relative} ago`;
 }

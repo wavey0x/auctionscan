@@ -187,9 +187,9 @@ takes and pricing need few per-protocol branches.
   latest stage is authoritative before the window opens, so it also undoes a
   recovery. Collection reads no snapshot for a repeated stage.
 - The round is `scheduled` until its window opens, with `kicked_at` at the
-  window start. Windows exclude their end: a Curve round expires at
-  `endsAt`, a Yearn round only after its last second. A round with nothing
-  sold is never `sold_out`.
+  window start, and is in no list until then (see API Rule). Windows exclude
+  their end: a Curve round expires at `endsAt`, a Yearn round only after its
+  last second. A round with nothing sold is never `sold_out`.
 - `Recovered` becomes `AuctionSwept`; only the recovered transfer is excluded
   from takes.
 - Takes stay transfer-derived: one address-less `Transfer` scan by sender
@@ -232,15 +232,30 @@ The API is read-only against SQLite. The indexer owns writes.
 
 Filter parameters are declared as `Literal` unions so the OpenAPI schema
 carries their values and invalid input returns 422 rather than silently
-falling back. `status` accepts the stored round statuses only (`all`,
-`scheduled`, `live`, `sold_out`, `expired`, `settled`); there are no alias
+falling back. `status` accepts `all` and the stored names of the listed round
+statuses only (`live`, `sold_out`, `expired`, `settled`); there are no alias
 spellings. `protocol` (`all`, `yearn`, `curve`) is resolved to contract
 versions, not stored. On `/api/takers` it narrows the totals as well as the
 rows: the taker summaries are per taker across every protocol, so one
 protocol's totals are rolled up from its takes and their `take_pricing` by
 the rules `taker_pricing_summary` is built with. The UI's status chips offer Live, Sold
-(`sold_out`) and Expired; the list without a status chip is all rounds,
-scheduled and settled ones included.
+(`sold_out`) and Expired; the list without a status chip is every listed
+round, settled ones included.
+
+A round enters the lists when its window opens, as a Yearn round exists only
+once it is kicked. A lot staged ahead of its window is stored as `scheduled`
+until then, and nothing that lists or counts rounds holds it: `/api/rounds`
+under every filter and order, with its `total` and `status_counts` (so `all`
+is the number of rows the list pages through), `/api/stats`, an auction's
+`total_rounds` and `latest_activity_at`, and a version's `round_count`.
+`listed_rounds` in the API's `queries.py` is the one condition they share;
+use it for any new list or count of rounds. `scheduled` is not a list filter
+and has no count. The round is still reached directly, by
+`/api/rounds/{chain_id}/{auction_address}/{round_id}`, transaction resolve and
+search, and the drawer shows it as Upcoming. When indexed time crosses the
+window's start, status reconciliation makes it `live` and the list's next
+poll returns it; the UI does nothing of its own. Do not put upcoming rounds
+back as rows, a counter or a summary line.
 
 `sort_by` on `/api/rounds` orders the whole filtered list before it is paged:
 `kicked` (the default, newest first), `value` (largest first) and

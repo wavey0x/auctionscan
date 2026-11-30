@@ -9,22 +9,24 @@ import RoundsPage from "./RoundsPage";
 // The list's filters: status chips for the states worth isolating, and the protocol.
 
 const burner = "0xc014A92C76709D6c7f7c7841823b7164D6D2AbD4";
-const upcoming: RoundListItem = {
+// A lot whose window is open with nothing taken yet. One still waiting for its window is in no list.
+const lot: RoundListItem = {
   occurrence: { chain_id: 1, block_hash: `0x${"b".repeat(64)}`, tx_hash: `0x${"c".repeat(64)}`, log_index: 4 },
-  chain_id: 1, auction_address: burner, round_id: 12, status: "scheduled", is_active: false, protocol: "curve", version: "curve-1",
+  chain_id: 1, auction_address: burner, round_id: 12, status: "live", is_active: true, protocol: "curve", version: "curve-1",
   from_token: `0x${"d".repeat(40)}`, from_token_symbol: "USDC", want_token: `0x${"e".repeat(40)}`, want_token_symbol: "crvUSD",
-  kicked_at: "2099-01-06T00:00:00Z", scheduled_end_at: "2099-01-07T00:00:00Z", activity_at: "2099-01-06T00:00:00Z",
+  kicked_at: "2026-11-24T00:00:00Z", scheduled_end_at: "2026-11-25T00:00:00Z", activity_at: "2026-11-24T00:00:00Z",
   take_count: 0, paid_take_count: 0, paid_usd_take_count: 0, usd_priced_take_count: 0,
   sold_amount: "0", paid_amount: null, initial_available: "1500", available_amount: "1500",
 };
-const counts = { all: 40, scheduled: 3, live: 5, sold_out: 20, expired: 7, settled: 5 };
+// The counts are of the listed rounds, so they add up to `all`.
+const counts = { all: 37, live: 5, sold_out: 20, expired: 7, settled: 5 };
 let client: QueryClient;
 let router: ReturnType<typeof createMemoryRouter>;
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.spyOn(api, "getChains").mockResolvedValue({ chains: {}, count: 0 });
   vi.spyOn(api, "getRounds").mockImplementation(async (params) => ({
-    as_of: {}, rounds: [upcoming], total: 1, status_counts: counts, page: params.page ?? 1, per_page: 20, has_next: false,
+    as_of: {}, rounds: [lot], total: 1, status_counts: counts, page: params.page ?? 1, per_page: 20, has_next: false,
   }) satisfies RoundsResponse);
 });
 afterEach(() => { cleanup(); router?.dispose(); client.clear(); vi.restoreAllMocks(); });
@@ -39,7 +41,7 @@ function lastRequest() {
   return vi.mocked(api.getRounds).mock.calls.at(-1)![0];
 }
 
-it("offers Live, Sold and Expired, each with its mark and count, and no key for upcoming rounds", async () => {
+it("offers Live, Sold and Expired, each with its mark and count", async () => {
   await mount();
   const chips = within(screen.getByRole("group", { name: "Round status" })).getAllByRole("button");
   expect(chips.map((chip) => chip.textContent)).toEqual(["Live5", "Sold20", "Expired7"]);
@@ -71,8 +73,6 @@ it("narrows by protocol and names Curve's burner in its rows", async () => {
   expect(router.state.location.search).toBe("?protocol=curve");
   const rows = within(screen.getByRole("region", { name: "Rounds" }));
   expect(rows.getByText("Curve burner")).toBeTruthy();
-  // An upcoming round's window opens later.
-  expect(rows.getAllByText(/^in \d+/).length).toBeGreaterThan(0);
 });
 
 it("narrows to the days rounds were kicked on, and lets either end go", async () => {
@@ -145,10 +145,10 @@ it("ignores an order the list does not offer", async () => {
 });
 
 it("has no round column: a Yearn row carries its round on its auction, a burner's lot its token", async () => {
-  const yearn: RoundListItem = { ...upcoming, auction_address: `0x${"a".repeat(40)}`, round_id: 66, protocol: "yearn", version: "1.0.4",
-    occurrence: { ...upcoming.occurrence, log_index: 5 } };
+  const yearn: RoundListItem = { ...lot, auction_address: `0x${"a".repeat(40)}`, round_id: 66, protocol: "yearn", version: "1.0.4",
+    occurrence: { ...lot.occurrence, log_index: 5 } };
   vi.mocked(api.getRounds).mockResolvedValue({
-    as_of: {}, rounds: [upcoming, yearn], total: 1, status_counts: counts, page: 1, per_page: 20, has_next: false,
+    as_of: {}, rounds: [lot, yearn], total: 1, status_counts: counts, page: 1, per_page: 20, has_next: false,
   });
   await mount();
   const table = screen.getByRole("region", { name: "Rounds" });
@@ -169,11 +169,11 @@ it("has no round column: a Yearn row carries its round on its auction, a burner'
 
 it("values a sold lot by what the market quoted when it sold, the figure its PnL is measured against", async () => {
   const sold: RoundListItem = {
-    ...upcoming, round_id: 380, status: "sold_out", take_count: 8, paid_take_count: 8, paid_usd_take_count: 8, usd_priced_take_count: 8,
+    ...lot, round_id: 380, status: "sold_out", is_active: false, take_count: 8, paid_take_count: 8, paid_usd_take_count: 8, usd_priced_take_count: 8,
     sold_amount: "190", initial_available: "190", available_amount: "0", paid_amount: "407",
     kick_market_quote_usd: "326.24", total_market_quote_usd: "399.04", total_auction_profit_usd: "7.17",
   };
-  const unsold: RoundListItem = { ...upcoming, round_id: 381, kick_market_quote_usd: "1500" };
+  const unsold: RoundListItem = { ...lot, round_id: 381, kick_market_quote_usd: "1500" };
   vi.mocked(api.getRounds).mockResolvedValue({
     as_of: {}, rounds: [sold, unsold], total: 2, status_counts: counts, page: 1, per_page: 20, has_next: false,
   });

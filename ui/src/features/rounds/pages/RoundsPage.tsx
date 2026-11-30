@@ -41,9 +41,9 @@ const PAGE_SIZE = 20;
 
 /**
  * The states worth isolating from the list: what is open now, what cleared
- * and what failed to. A round about to open leads the unfiltered list and a
- * settled one stays in it, so neither needs a key. Each key wears its
- * status's mark, the one its rows carry.
+ * and what failed to. A settled round stays in the unfiltered list and a round
+ * waiting for its window is in no list, so neither needs a key. Each key wears
+ * its status's mark, the one its rows carry.
  */
 const STATUS_CHIPS = ["live", "sold_out", "expired"] as const;
 type RoundStatusFilter = "all" | (typeof STATUS_CHIPS)[number];

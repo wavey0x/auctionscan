@@ -1361,10 +1361,12 @@ def test_filter_contract_rejects_values_instead_of_silently_widening(tmp_path):
     # Unknown filter values used to fall back to "unfiltered" or a different sort.
     assert client.get("/api/rounds", params={"status": "active"}).status_code == 422
     assert client.get("/api/rounds", params={"status": "nonsense"}).status_code == 422
+    # A round waiting for its window is stored as `scheduled`, but no list holds it.
+    assert client.get("/api/rounds", params={"status": "scheduled"}).status_code == 422
     assert client.get("/api/rounds", params={"time_window": "7y"}).status_code == 422
     assert client.get("/api/takers", params={"sort_by": "nonsense"}).status_code == 422
 
-    # The stored vocabulary is the only one.
+    # The stored names of the listed statuses are the only vocabulary.
     for status in ("all", "live", "sold_out", "expired", "settled"):
         assert client.get("/api/rounds", params={"status": status}).status_code == 200
 
@@ -1405,7 +1407,7 @@ def test_openapi_publishes_the_filter_vocabularies(tmp_path):
         )
         return parameter["schema"]["enum"]
 
-    assert enum_for("/api/rounds", "status") == ["all", "scheduled", "live", "sold_out", "expired", "settled"]
+    assert enum_for("/api/rounds", "status") == ["all", "live", "sold_out", "expired", "settled"]
     assert enum_for("/api/rounds", "protocol") == ["all", "yearn", "curve"]
     assert enum_for("/api/rounds", "time_window") == ["all", "24h", "7d", "30d", "90d"]
     assert enum_for("/api/rounds", "sort_by") == ["kicked", "value", "pnl_percent", "pnl_usd"]
@@ -1453,7 +1455,7 @@ def test_rounds_report_counts_by_status_under_the_other_filters(tmp_path):
 
     everything = client.get("/api/rounds", params={"chain_id": 1}).json()
     assert everything["total"] == 2
-    assert everything["status_counts"] == {"all": 2, "scheduled": 0, "live": 1, "sold_out": 1, "expired": 0, "settled": 0}
+    assert everything["status_counts"] == {"all": 2, "live": 1, "sold_out": 1, "expired": 0, "settled": 0}
 
     live = client.get("/api/rounds", params={"chain_id": 1, "status": "live"}).json()
     assert live["total"] == 1
@@ -1461,7 +1463,7 @@ def test_rounds_report_counts_by_status_under_the_other_filters(tmp_path):
     assert live["status_counts"] == everything["status_counts"]
 
     other_chain = client.get("/api/rounds", params={"chain_id": 10}).json()
-    assert other_chain["status_counts"] == {"all": 0, "scheduled": 0, "live": 0, "sold_out": 0, "expired": 0, "settled": 0}
+    assert other_chain["status_counts"] == {"all": 0, "live": 0, "sold_out": 0, "expired": 0, "settled": 0}
 
 
 def test_stats_total_the_rounds_active_in_the_window(tmp_path):

@@ -30,12 +30,12 @@ const taker: TakerSummary = { taker: address, active_chains: [1], total_takes: 1
   total_volume_usd: 25, paid_usd_take_count: 1, last_take: "2026-09-17T12:00:00Z" };
 const profile: TakerDetail = { as_of: {}, taker: address, active_chains: [1], auction_breakdown: [], rank_by_takes: 1,
   total_takes: 1, unique_auctions: 1, unique_chains: 1, total_volume_usd: 25, paid_usd_take_count: 1 };
-const roundList = { as_of: {}, rounds: [roundDetails.round], total: 1, status_counts: { all: 1, scheduled: 0, live: 0, sold_out: 0, expired: 0, settled: 1 }, page: 1, per_page: 10, has_next: false };
+const roundList = { as_of: {}, rounds: [roundDetails.round], total: 1, status_counts: { all: 1, live: 0, sold_out: 0, expired: 0, settled: 1 }, page: 1, per_page: 10, has_next: false };
 const takeList = { as_of: {}, takes: [take], available_price_sources: [] };
 const searchResults = { query: "SELL", results: [{ type: "token" as const, chain_id: 1, address_or_hash: address, metadata: { symbol: "SELL", name: "Search match" } }], total: 1 };
 const roundPath = buildRoundPath(1, address, 7);
 const cases = [
-  { name: "rounds", path: "/", method: "getRounds", key: "rounds", loaded: "1 matching rounds", missing: "No rounds found", data: roundList, empty: { ...roundList, rounds: [], total: 0, status_counts: { all: 0, scheduled: 0, live: 0, sold_out: 0, expired: 0, settled: 0 } } },
+  { name: "rounds", path: "/", method: "getRounds", key: "rounds", loaded: "1 matching rounds", missing: "No rounds found", data: roundList, empty: { ...roundList, rounds: [], total: 0, status_counts: { all: 0, live: 0, sold_out: 0, expired: 0, settled: 0 } } },
   { name: "takers", path: "/takers", method: "getTakers", key: "takers", loaded: "1 results found", missing: "No takers found", data: { takers: [taker], total: 1, page: 1, per_page: 15, has_next: false, as_of: {} }, empty: { takers: [], total: 0, page: 1, per_page: 15, has_next: false, as_of: {} } },
   { name: "auction", path: `/auction/1/${address}`, method: "getAuction", key: "auction", loaded: "Recent takes", missing: "Auction not found", data: auction, empty: null },
   { name: "taker profile", path: `/taker/${address}`, method: "getTaker", key: "taker", loaded: "Taker profile", missing: "Taker not found", data: profile, empty: null },
@@ -229,13 +229,29 @@ it.each([roundPath, `/auction/1/${address}`])("distinguishes failed and missing 
 });
 
 it("keeps direct round lookup failures separate from normal search", async () => {
-  vi.mocked(api.getRounds).mockRejectedValue(new Error("offline"));
+  vi.mocked(api.getRoundDetail).mockRejectedValue(new Error("offline"));
   mount(`/search?q=1:${address}:7`);
   await screen.findByText("Unable to look up this round.");
   expect(screen.getByText("Search match")).toBeTruthy();
-  vi.mocked(api.getRounds).mockResolvedValue(roundList);
+  vi.mocked(api.getRoundDetail).mockResolvedValue(roundDetails);
   retry("Unable to look up this round.");
   await screen.findByText("Direct round workspace");
+});
+
+it("jumps to a round by asking for the round itself, so one no list holds yet is still found", async () => {
+  const upcoming = { ...roundDetails, round: { ...roundDetails.round, status: "scheduled" as const, take_count: 0 } };
+  vi.mocked(api.getRoundDetail).mockResolvedValue(upcoming);
+  mount(`/search?q=1:${address}:7`);
+  const jump = (await screen.findByText("Direct round workspace")).closest("section")!;
+  expect(within(jump).getByRole("link").getAttribute("href")).toBe(`/round/1/${address}/7?from=search`);
+  expect(api.getRoundDetail).toHaveBeenCalledWith(1, address, 7, expect.any(AbortSignal));
+  expect(api.getRounds).not.toHaveBeenCalled();
+
+  vi.mocked(api.getRoundDetail).mockRejectedValue(new ApiError(404, "Round not found"));
+  await refresh("round-position-lookup");
+  await screen.findByText("Round not found");
+  expect(screen.queryByText("Direct round workspace")).toBeNull();
+  expect(screen.queryByText("Unable to look up this round.")).toBeNull();
 });
 
 it("keeps a loaded round visible when its supporting auction request fails", async () => {

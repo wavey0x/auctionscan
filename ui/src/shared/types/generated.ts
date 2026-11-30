@@ -864,7 +864,7 @@ export interface components {
         };
         /**
          * RoundStatusCounts
-         * @description Rounds matching every list filter except status, by stored status.
+         * @description Listed rounds matching every list filter except status, by stored status.
          */
         RoundStatusCounts: {
             /** All */
@@ -873,8 +873,6 @@ export interface components {
             expired: number;
             /** Live */
             live: number;
-            /** Scheduled */
-            scheduled: number;
             /** Settled */
             settled: number;
             /** Sold Out */
@@ -1571,7 +1569,7 @@ export interface operations {
                 chain_id?: number | null;
                 auction_address?: string | null;
                 round_id?: number | null;
-                status?: "all" | "scheduled" | "live" | "sold_out" | "expired" | "settled";
+                status?: "all" | "live" | "sold_out" | "expired" | "settled";
                 pair?: string | null;
                 tx_hash?: string | null;
                 time_window?: "all" | "24h" | "7d" | "30d" | "90d";

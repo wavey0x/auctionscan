@@ -90,19 +90,19 @@ def _unclaimed_logs(logs: list[Any], *, address: str, topic0: str, claimed: set[
 def find_want_transfer_to_receiver(
     logs: list[Any], *, want_token: str, receiver: str, transfer_log_index: int, claimed: set[int],
 ) -> tuple[int | None, int | None]:
-    """A Yearn take sends the lot before pulling payment. An indirect fill can pay earlier."""
+    """The first unclaimed payment after the lot transfer.
+
+    Every Yearn version sends the lot, then pulls the want token from the
+    caller; a CoW settlement likewise collects before it pays out. A transfer
+    to the receiver before the lot left is never that lot's payment.
+    """
     receiver_topic = _pad_topic_address(receiver)
-    earlier = (None, None)
     for raw, topics, log_index in _unclaimed_logs(logs, address=want_token, topic0=TRANSFER_TOPIC, claimed=claimed):
-        if len(topics) < 3 or topics[2] != receiver_topic or log_index == transfer_log_index:
-            continue
-        amount = _decode_amount(raw.get("data"))
-        if amount is None:
-            continue
-        if log_index > transfer_log_index:
-            return amount, log_index
-        earlier = (amount, log_index)
-    return earlier
+        if log_index > transfer_log_index and len(topics) >= 3 and topics[2] == receiver_topic:
+            amount = _decode_amount(raw.get("data"))
+            if amount is not None:
+                return amount, log_index
+    return None, None
 
 
 def find_curve_taken(

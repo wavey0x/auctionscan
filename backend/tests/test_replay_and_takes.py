@@ -322,8 +322,8 @@ def test_transfer_scan_plans_six_matrix_filters_for_production_shape():
     )
 
 
-@pytest.mark.parametrize("second_payment", [707_571_556_188_977_548_509, None], ids=["two-payments", "one-payment"])
-def test_yearn_batch_matches_each_payment_once_live_and_offline(tmp_path, second_payment):
+@pytest.mark.parametrize("second_log", [255, None, 223], ids=["two-payments", "one-payment", "transfer-before-lot"])
+def test_yearn_batch_matches_each_payment_once_live_and_offline(tmp_path, second_log):
     from backend.indexer.facts import persist_raw_logs
     from backend.indexer.observations import BlockReader
     from backend.indexer.types import IndexedBlockRecord
@@ -333,7 +333,10 @@ def test_yearn_batch_matches_each_payment_once_live_and_offline(tmp_path, second
     # SwanUSD/SWAN round 6. T2's payment is one log before T3's lot transfer.
     t2 = replace(_make_transfer_raw(), log_index=224, data=hex(182_618_285_457_689_359_915))
     t3 = replace(t2, log_index=250, data=hex(235_976_839_915_897_800_663))
-    first_payment = 547_577_060_850_177_600_405
+    first_payment, second_payment = 547_577_060_850_177_600_405, 707_571_556_188_977_548_509
+    # T3's payment follows its lot. Without one after it, T3 has no payment: not
+    # T2's, and not a transfer the receiver got before either lot left.
+    transfers = {249: first_payment} | ({second_log: second_payment} if second_log else {})
     receipt_logs = [
         {
             "address": DEFAULT_WANT_TOKEN,
@@ -341,7 +344,7 @@ def test_yearn_batch_matches_each_payment_once_live_and_offline(tmp_path, second
             "data": hex(amount),
             "logIndex": index,
         }
-        for index, amount in [(249, first_payment), (255, second_payment)] if amount is not None
+        for index, amount in sorted(transfers.items())
     ]
     chain = SimpleNamespace(config=SimpleNamespace(chain_id=1), w3=_FakeTakeWeb3(receipt_logs))
     header = IndexedBlockRecord(1, t2.block_number, t2.block_hash, "0x" + "00" * 32, t2.timestamp)
@@ -363,12 +366,13 @@ def test_yearn_batch_matches_each_payment_once_live_and_offline(tmp_path, second
         first_payment, 249, "receiver_transfer",
     )
     assert second["amountTaken"] == int(t3.data, 16)
-    assert second["amountPaid"] == second_payment
-    if second_payment is None:
-        assert (second["paymentLogIndex"], second["matchingMethod"]) == (None, "unmatched")
-    else:
-        assert (second["paymentLogIndex"], second["matchingMethod"]) == (255, "receiver_transfer")
+    if second_log == 255:
+        assert (second["amountPaid"], second["paymentLogIndex"], second["matchingMethod"]) == (
+            second_payment, 255, "receiver_transfer",
+        )
         assert first["priceE18"] == second["priceE18"] == 2_998_478_818_688_970_543
+    else:
+        assert (second["amountPaid"], second["paymentLogIndex"], second["matchingMethod"]) == (None, None, "unmatched")
 
 
 def test_take_detector_ignores_sweep_transfer_logs(tmp_path):
@@ -1248,7 +1252,7 @@ def test_multiple_kicks_and_takes_in_one_block_match_batching_and_offline_replay
     receipt_logs = [{
         "address": DEFAULT_WANT_TOKEN,
         "topics": [TRANSFER_TOPIC, "0x" + TAKER[2:].rjust(64, "0"), "0x" + DEFAULT_RECEIVER[2:].rjust(64, "0")],
-        "data": hex(150000000), "logIndex": 7,
+        "data": hex(150000000), "logIndex": 10,  # after both lots: every receipt here is this one
     }]
     snapshots = []
     for mode in ("single", "split"):

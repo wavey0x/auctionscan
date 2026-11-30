@@ -5,6 +5,7 @@ from .helpers import make_hydrator
 
 import logging
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -58,8 +59,11 @@ class _FakeTakeWeb3:
 
 
 class _FakeTakeHydrator:
+    def __init__(self, *, want_decimals: int = 6):
+        self.want_decimals = want_decimals
+
     def read_token_metadata(self, chain, token_address: str, *, block_number=None):
-        decimals = 18 if token_address == DEFAULT_FROM_TOKEN else 6
+        decimals = 18 if token_address == DEFAULT_FROM_TOKEN else self.want_decimals
         return TokenMetadata(
             chain_id=chain.config.chain_id,
             token_address=token_address,
@@ -318,72 +322,53 @@ def test_transfer_scan_plans_six_matrix_filters_for_production_shape():
     )
 
 
-def test_take_detector_replay_chain_derives_take_from_stored_transfer_logs(tmp_path):
+@pytest.mark.parametrize("second_payment", [707_571_556_188_977_548_509, None], ids=["two-payments", "one-payment"])
+def test_yearn_batch_matches_each_payment_once_live_and_offline(tmp_path, second_payment):
+    from backend.indexer.facts import persist_raw_logs
+    from backend.indexer.observations import BlockReader
+    from backend.indexer.types import IndexedBlockRecord
+
     writer = Writer(str(tmp_path / "auctionscan.sqlite3"))
     _seed_native_state(writer)
-    raw_log = _make_transfer_raw()
-    writer.transaction(
-        lambda conn: conn.execute(
-            """
-            INSERT INTO chain_logs (
-                chain_id, block_number, block_hash, tx_hash, tx_index, log_index,
-                address, topic0, topic1, topic2, topic3, data, timestamp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                raw_log.chain_id,
-                raw_log.block_number,
-                raw_log.block_hash,
-                raw_log.tx_hash,
-                raw_log.tx_index,
-                raw_log.log_index,
-                raw_log.address,
-                raw_log.topic0,
-                raw_log.topic1,
-                raw_log.topic2,
-                raw_log.topic3,
-                raw_log.data,
-                raw_log.timestamp,
-            ),
-        )
-    )
+    # SwanUSD/SWAN round 6. T2's payment is one log before T3's lot transfer.
+    t2 = replace(_make_transfer_raw(), log_index=224, data=hex(182_618_285_457_689_359_915))
+    t3 = replace(t2, log_index=250, data=hex(235_976_839_915_897_800_663))
+    first_payment = 547_577_060_850_177_600_405
     receipt_logs = [
         {
             "address": DEFAULT_WANT_TOKEN,
-            "topics": [
-                TRANSFER_TOPIC,
-                "0x" + TAKER[2:].rjust(64, "0"),
-                "0x" + DEFAULT_RECEIVER[2:].rjust(64, "0"),
-            ],
-            "data": hex(150_000_000),
-            "logIndex": 7,
+            "topics": [TRANSFER_TOPIC, t2.topic2, "0x" + DEFAULT_RECEIVER[2:].rjust(64, "0")],
+            "data": hex(amount),
+            "logIndex": index,
         }
+        for index, amount in [(249, first_payment), (255, second_payment)] if amount is not None
     ]
-    chain = SimpleNamespace(
-        config=SimpleNamespace(chain_id=1),
-        w3=_FakeTakeWeb3(receipt_logs),
-    )
-    detector = TakeDetector(_FakeAbiRegistry(), _FakeTakeHydrator())
+    chain = SimpleNamespace(config=SimpleNamespace(chain_id=1), w3=_FakeTakeWeb3(receipt_logs))
+    header = IndexedBlockRecord(1, t2.block_number, t2.block_hash, "0x" + "00" * 32, t2.timestamp)
+    chain.reader = BlockReader(writer.connection, chain_id=1, w3=chain.w3, header_reader=None, headers=[header])
+    detector = TakeDetector(_FakeAbiRegistry(), _FakeTakeHydrator(want_decimals=18))
+    live = detector._derive_take_events(chain, writer.connection, [t2, t3])
+    writer.transaction(lambda conn: (persist_raw_logs(conn, [t2, t3]), chain.reader.persist(conn)))
 
-    from backend.indexer.observations import BlockReader
-    from backend.indexer.types import IndexedBlockRecord
-    headers = [IndexedBlockRecord(1, row["block_number"], row["block_hash"], "0x" + "00" * 32, row["timestamp"])
-               for row in writer.fetchall("SELECT * FROM chain_logs WHERE topic0 = ?", (TRANSFER_TOPIC,))]
-    chain.reader = BlockReader(writer.connection, chain_id=1, w3=chain.w3, header_reader=None, headers=headers)
-    detector.replay_chain(chain, writer.connection)
-    writer.transaction(chain.reader.persist)
     chain.reader = BlockReader(writer.connection, chain_id=1, w3=chain.w3, header_reader=None, offline=True)
-    events = detector.replay_chain(chain, writer.connection)
-
-    assert len(events) == 1
-    payload = events[0].domain_event.payload
-    assert payload["roundId"] == 1
-    assert payload["taker"] == TAKER
-    assert payload["from"] == DEFAULT_FROM_TOKEN
-    assert payload["to"] == DEFAULT_WANT_TOKEN
-    assert payload["amountTaken"] == 200
-    assert payload["amountPaid"] == 150_000_000
-    assert payload["matchingMethod"] == "receiver_transfer"
+    replayed = detector.replay_chain(chain, writer.connection)
+    assert replayed == live
+    first, second = [event.domain_event.payload for event in replayed]
+    assert first["roundId"] == 1
+    assert first["taker"] == TAKER
+    assert first["from"] == DEFAULT_FROM_TOKEN
+    assert first["to"] == DEFAULT_WANT_TOKEN
+    assert first["amountTaken"] == int(t2.data, 16)
+    assert (first["amountPaid"], first["paymentLogIndex"], first["matchingMethod"]) == (
+        first_payment, 249, "receiver_transfer",
+    )
+    assert second["amountTaken"] == int(t3.data, 16)
+    assert second["amountPaid"] == second_payment
+    if second_payment is None:
+        assert (second["paymentLogIndex"], second["matchingMethod"]) == (None, "unmatched")
+    else:
+        assert (second["paymentLogIndex"], second["matchingMethod"]) == (255, "receiver_transfer")
+        assert first["priceE18"] == second["priceE18"] == 2_998_478_818_688_970_543
 
 
 def test_take_detector_ignores_sweep_transfer_logs(tmp_path):

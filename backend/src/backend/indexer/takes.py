@@ -71,69 +71,6 @@ def _price_e18(amount_paid_raw: int | None, amount_taken_raw: int, from_decimals
     return (amount_paid_raw * (10**from_decimals) * (10**18)) // denominator
 
 
-def find_want_transfer_to_receiver(
-    logs: list[Any],
-    want_token: str,
-    receiver: str,
-    target_log_index: Optional[int] = None,
-    expected_amount: Optional[int] = None,
-) -> tuple[Optional[int], Optional[dict[str, Any]]]:
-    want_norm = normalize_address(want_token)
-    receiver_norm = normalize_address(receiver)
-    candidates: list[dict[str, Any]] = []
-    for raw in logs:
-        if isinstance(raw, dict):
-            address_value = raw.get("address")
-            topics = list(raw.get("topics", []))
-            data_value = raw.get("data")
-            log_index = raw.get("logIndex")
-        else:
-            address_value = getattr(raw, "address", None)
-            topics = list(getattr(raw, "topics", []) or [])
-            data_value = getattr(raw, "data", None)
-            log_index = getattr(raw, "logIndex", None)
-        if address_value is None:
-            continue
-        address = normalize_address(address_value)
-        if address != want_norm or len(topics) < 3:
-            continue
-        topic0 = _to_hex(topics[0])
-        if topic0 != TRANSFER_TOPIC:
-            continue
-        to_address = _topic_address(topics[2])
-        if to_address != receiver_norm:
-            continue
-        amount = _decode_amount(data_value)
-        if amount is None:
-            continue
-        candidates.append(
-            {
-                "amount": amount,
-                "log_index": log_index if isinstance(log_index, int) else None,
-                "from_address": _topic_address(topics[1]),
-                "to_address": to_address,
-                "log": raw,
-            }
-        )
-
-    if not candidates:
-        return None, None
-
-    def candidate_key(item: dict[str, Any]) -> tuple[int, int, int]:
-        amount_diff = abs(item["amount"] - expected_amount) if expected_amount is not None else 0
-        if target_log_index is not None and isinstance(item.get("log_index"), int):
-            index_diff = abs(item["log_index"] - target_log_index)
-        elif isinstance(item.get("log_index"), int):
-            index_diff = item["log_index"]
-        else:
-            index_diff = 2**31
-        raw_index = item["log_index"] if isinstance(item.get("log_index"), int) else 2**31
-        return amount_diff, index_diff, raw_index
-
-    best = min(candidates, key=candidate_key)
-    return best["amount"], best
-
-
 def _log_words(raw) -> list[int]:
     data = _to_hex(raw.get("data")) or "0x"
     return [int(data[2 + offset:66 + offset], 16) for offset in range(0, len(data) - 2, 64)]
@@ -148,6 +85,24 @@ def _unclaimed_logs(logs: list[Any], *, address: str, topic0: str, claimed: set[
         if (normalize_address(raw["address"]) == address and topics and topics[0] == topic0
                 and isinstance(log_index, int) and log_index not in claimed):
             yield raw, topics, log_index
+
+
+def find_want_transfer_to_receiver(
+    logs: list[Any], *, want_token: str, receiver: str, transfer_log_index: int, claimed: set[int],
+) -> tuple[int | None, int | None]:
+    """A Yearn take sends the lot before pulling payment. An indirect fill can pay earlier."""
+    receiver_topic = _pad_topic_address(receiver)
+    earlier = (None, None)
+    for raw, topics, log_index in _unclaimed_logs(logs, address=want_token, topic0=TRANSFER_TOPIC, claimed=claimed):
+        if len(topics) < 3 or topics[2] != receiver_topic or log_index == transfer_log_index:
+            continue
+        amount = _decode_amount(raw.get("data"))
+        if amount is None:
+            continue
+        if log_index > transfer_log_index:
+            return amount, log_index
+        earlier = (amount, log_index)
+    return earlier
 
 
 def find_curve_taken(
@@ -224,13 +179,10 @@ class TakeDetector:
         self.hydrator = hydrator
         self._token_metadata_cache: dict[tuple[int, str, int | None], TokenMetadata] = {}
         self._auction_versions: dict[tuple[int, str], str | None] = {}
-        # Receipt logs each fill has claimed as its payment, so two cannot share one.
-        self._claimed_logs: dict[str, set[int]] = {}
 
     def _reset_caches(self) -> None:
         self._token_metadata_cache.clear()
         self._auction_versions.clear()
-        self._claimed_logs.clear()
 
     def _auction_version(self, conn, chain_id: int, auction_address: str, native_events=()) -> str | None:
         key = (chain_id, auction_address)
@@ -473,12 +425,19 @@ class TakeDetector:
     ) -> list[PreparedEvent]:
         prepared: list[PreparedEvent] = []
         total = len(raw_logs)
-        # Versions and claims depend on this call's native events and receipts.
         self._auction_versions.clear()
-        self._claimed_logs.clear()
+        # Live scans and replay both supply transfers in chain order.
+        previous_tx_hash = None
+        claimed: set[int] = set()
         for index, raw_log in enumerate(raw_logs, start=1):
-            event = self._derive_take_event(chain, conn, raw_log, native_events=native_events)
+            if raw_log.tx_hash != previous_tx_hash:
+                claimed.clear()
+                previous_tx_hash = raw_log.tx_hash
+            event = self._derive_take_event(chain, conn, raw_log, claimed=claimed, native_events=native_events)
             if event is not None:
+                payment_log_index = event.domain_event.payload["paymentLogIndex"]
+                if payment_log_index is not None:
+                    claimed.add(payment_log_index)
                 prepared.append(event)
             if log_progress and (index == total or index % 250 == 0):
                 logger.info(
@@ -497,6 +456,7 @@ class TakeDetector:
         conn,
         raw_log: RawLogRecord,
         *,
+        claimed: set[int],
         native_events: list[PreparedEvent] = (),
     ) -> Optional[PreparedEvent]:
         # Capture even rejected candidates, so later detection fixes can reconsider them.
@@ -521,7 +481,7 @@ class TakeDetector:
         if self._is_curve(conn, chain.config.chain_id, auction_address, native_events):
             return self._derive_curve_take(
                 chain, conn, raw_log, auction_address=auction_address, amount_taken_raw=amount_taken_raw,
-                transaction=transaction, receipt=receipt, native_events=native_events,
+                transaction=transaction, receipt=receipt, claimed=claimed, native_events=native_events,
             )
 
         if any(item.domain_event.tx_hash == raw_log.tx_hash and item.domain_event.event_name == "AuctionSwept"
@@ -562,16 +522,12 @@ class TakeDetector:
             token_metadata.append(want_metadata)
 
         matched_amount_raw = None
-        matched_meta = None
+        payment_log_index = None
         matching_method = "unmatched"
         if take_context.want_token and take_context.receiver:
-            receipt_logs = list(receipt["logs"])
-            matched_amount_raw, matched_meta = find_want_transfer_to_receiver(
-                receipt_logs,
-                take_context.want_token,
-                take_context.receiver,
-                raw_log.log_index,
-                None,
+            matched_amount_raw, payment_log_index = find_want_transfer_to_receiver(
+                receipt["logs"], want_token=take_context.want_token, receiver=take_context.receiver,
+                transfer_log_index=raw_log.log_index, claimed=claimed,
             )
             if matched_amount_raw is not None:
                 matching_method = "receiver_transfer"
@@ -609,7 +565,7 @@ class TakeDetector:
             "amountTaken": amount_taken_raw,
             "amountPaid": matched_amount_raw,
             "expectedAmountPaid": expected_amount_paid_raw,
-            "paymentLogIndex": matched_meta.get("log_index") if matched_meta else None,
+            "paymentLogIndex": payment_log_index,
             "matchingMethod": matching_method,
             "priceE18": price_e18,
         }
@@ -635,7 +591,7 @@ class TakeDetector:
 
     def _derive_curve_take(
         self, chain: ChainState, conn, raw_log: RawLogRecord, *, auction_address: str, amount_taken_raw: int,
-        transaction, receipt, native_events: list[PreparedEvent],
+        transaction, receipt, claimed: set[int], native_events: list[PreparedEvent],
     ) -> Optional[PreparedEvent]:
         """A Curve lot transfer, read from what the receipt states about it.
 
@@ -652,7 +608,6 @@ class TakeDetector:
         )
         if window is None:
             return None
-        claimed = self._claimed_logs.setdefault(raw_log.tx_hash, set())
         taken = find_curve_taken(
             logs, auction=auction_address, token=raw_log.address, amount_taken=amount_taken_raw,
             transfer_log_index=raw_log.log_index, claimed=claimed,
@@ -674,8 +629,6 @@ class TakeDetector:
             amount_paid_raw = trade["payment"] if trade else None
             taker = normalize_address(transaction["from"])
             remaining = self._read_curve_available(chain, window, auction_address, raw_log)
-        if payment_log_index is not None:
-            claimed.add(payment_log_index)
 
         from_metadata = self._read_token_metadata(chain, conn, raw_log.address, block_number=raw_log.block_number)
         token_metadata = [from_metadata]

@@ -198,8 +198,9 @@ its lot did is read from the sold view, the Received and PnL columns, or the dra
 
 ## Round drawer
 
-- A round opens in a drawer (500px, 560px from 1700px) floating over the right of the list without a
-  scrim. Under 760px it is a bottom sheet over a dimmed page.
+- A round opens in a drawer (500px, 560px from 1700px) floating over the right of the list.
+  A 16% black overlay dims the list and filters while both stay interactive. At 760px and below,
+  the drawer becomes a bottom sheet with a darker backdrop that closes the sheet when tapped.
 - Back, Esc, the close control and a click on nothing that acts close it. Another row, or ↑/↓, moves
   it there and replaces the history entry, so Back still closes the drawer.
 - It reads top to bottom as a receipt, and says nothing twice. A finished round:

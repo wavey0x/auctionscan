@@ -34,11 +34,6 @@ const KEEP_OPEN_SELECTOR = [
   ".topbar",
 ].join(",");
 
-/**
- * The round workspace floats over the right of the list without a scrim, so
- * the list never moves when it opens. Under 760px it becomes a bottom sheet
- * over a dimmed page.
- */
 export default function RoundDrawer({
   ariaLabel,
   children,
@@ -89,7 +84,7 @@ export default function RoundDrawer({
 
   return (
     <>
-      {isSheet ? <div className="scrim" aria-hidden="true" onClick={onClose} /> : null}
+      <div className="scrim" aria-hidden="true" onClick={isSheet ? onClose : undefined} />
       <aside
         ref={drawerRef}
         tabIndex={-1}

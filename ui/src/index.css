@@ -1155,7 +1155,8 @@ html.dark {
     position: fixed;
     inset: 0;
     z-index: 29;
-    background: var(--color-scrim);
+    background: rgb(0 0 0 / 16%);
+    pointer-events: none;
     animation: fade-in 0.24s ease;
   }
 
@@ -1333,6 +1334,10 @@ html.dark {
   .scope-back { flex-basis: 100%; }
   .scope-sep { display: none; }
   .data-table tbody td { height: 44px; }
+  .scrim {
+    background: var(--color-scrim);
+    pointer-events: auto;
+  }
   .drawer {
     top: 64px;
     right: 0;

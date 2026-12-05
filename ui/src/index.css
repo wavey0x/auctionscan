@@ -1155,7 +1155,7 @@ html.dark {
     position: fixed;
     inset: 0;
     z-index: 29;
-    background: rgb(0 0 0 / 24%);
+    background: rgb(0 0 0 / 28%);
     pointer-events: none;
     animation: fade-in 0.24s ease;
   }

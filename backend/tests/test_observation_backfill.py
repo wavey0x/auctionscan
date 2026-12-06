@@ -204,7 +204,7 @@ def test_full_reproject_repairs_legacy_sweep_on_a_backup_offline(tmp_path, monke
     assert tuple(runtime.writer.fetchone("SELECT status, settled_at, end_at FROM rounds")) == (
         "settled",
         1700000105,
-        1700000103,
+        1700000104,
     )
     assert {
         table: [tuple(row) for row in runtime.writer.fetchall(f"SELECT * FROM {table}")] for table in tables

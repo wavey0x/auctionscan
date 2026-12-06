@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, localcontext
 
 
+WAD = 10**18
+RAY = 10**27
 FIXED_DECAY_FACTOR = Decimal("0.988514020352896135356867505")
 
 
@@ -87,6 +90,53 @@ def _geometric_decay_percent(start_total: Decimal | None, floor_total: Decimal |
         context.prec = 80
         ratio = ((floor_total / start_total).ln() / Decimal(steps)).exp()
         return _decimal_text((Decimal(1) - ratio) * Decimal(100))
+
+
+def _rmul(x: int, y: int) -> int:
+    return (x * y + RAY // 2) // RAY
+
+
+def _rpow(base: int, steps: int) -> int:
+    # Match Maths.rpow's order of multiplication and rounding at every step.
+    factor = RAY
+    while steps:
+        if steps % 2:
+            factor = _rmul(factor, base)
+        base = _rmul(base, base)
+        steps //= 2
+    return factor
+
+
+def yearn_expiry(
+    kicked_at: int, param_schema: str | None, raw: RawAuctionParams, *,
+    available_raw: int, from_decimals: int | None, want_decimals: int | None,
+) -> int | None:
+    """First inactive second given the settings and inventory at kick."""
+    length = _seconds_int(raw.auction_length_raw)
+    if length is None:
+        return None
+    # Yearn still trades at kicked_at + length.
+    timeout = kicked_at + length + 1
+    if param_schema not in {"v1_wad_bps", "v1_wad_start_wad_bps"}:
+        return timeout
+    if available_raw == 0:
+        return kicked_at
+    step = _seconds_int(raw.step_duration_raw)
+    if (not step or raw.step_decay_rate_raw is None or raw.starting_price_raw is None
+            or raw.minimum_price_raw is None or from_decimals is None or want_decimals is None):
+        return timeout
+
+    lot = available_raw * 10**(18 - from_decimals)
+    start = int(raw.starting_price_raw)
+    if param_schema == "v1_wad_bps":
+        start *= WAD
+    initial_price = (start * WAD + lot // 2) // lot
+    # isActive requires price() to remain positive after conversion to want units.
+    minimum = max(int(raw.minimum_price_raw), 10**(18 - want_decimals))
+    multiplier = RAY - int(raw.step_decay_rate_raw) * 10**23
+    steps = range(length // step + 1)
+    first_inactive = bisect_left(steps, True, key=lambda n: _rmul(initial_price, _rpow(multiplier, n)) < minimum)
+    return min(timeout, kicked_at + first_inactive * step)
 
 
 def decode_params(

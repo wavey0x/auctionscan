@@ -927,11 +927,11 @@ def _recover_at_105(runtime, *, record_reorg=True):
 @pytest.mark.parametrize(
     "scenario,status,end,settled",
     [
-        ("live", "live", 86502, None),
-        ("expiry", "live", 105, None),
+        ("live", "live", 86503, None),
+        ("expiry", "live", 106, None),
         ("sold_out", "sold_out", 104, None),
-        ("settled", "settled", 86502, 105),
-        ("swept_expired", "settled", 103, 105),
+        ("settled", "settled", 86503, 105),
+        ("swept_expired", "settled", 104, 105),
         ("swept_sold_out", "sold_out", 104, 105),
     ],
 )

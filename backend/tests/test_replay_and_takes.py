@@ -775,7 +775,7 @@ def test_apply_batch_marks_sold_out_round_and_restores_scheduled_end_on_clear(ca
     assert dict(sold_out_round) == {
         "status": "sold_out",
         "end_at": 1_700_000_103,
-        "scheduled_end_at": 1_700_086_502,
+        "scheduled_end_at": 1_700_086_503,
         "remaining_available_raw": "0",
         "take_count": 1,
     }
@@ -810,8 +810,8 @@ def test_apply_batch_marks_sold_out_round_and_restores_scheduled_end_on_clear(ca
     )
     assert dict(reset_round) == {
         "status": "live",
-        "end_at": 1_700_086_502,
-        "scheduled_end_at": 1_700_086_502,
+        "end_at": 1_700_086_503,
+        "scheduled_end_at": 1_700_086_503,
         "remaining_available_raw": "500",
         "take_count": 0,
     }
@@ -866,7 +866,7 @@ def test_apply_batch_closes_swept_round_before_take_replay(tmp_path):
         "status": "settled",
         "settled_at": 1_700_000_104,
         "end_at": 1_700_000_104,
-        "scheduled_end_at": 1_700_086_502,
+        "scheduled_end_at": 1_700_086_503,
         "remaining_available_raw": "1",
         "take_count": 1,
     }
@@ -920,7 +920,7 @@ def test_apply_batch_prefers_sold_out_status_when_take_replays_after_settle(tmp_
         "status": "sold_out",
         "settled_at": 1_700_000_104,
         "end_at": 1_700_000_103,
-        "scheduled_end_at": 1_700_086_502,
+        "scheduled_end_at": 1_700_086_503,
         "last_take_at": 1_700_000_103,
         "remaining_available_raw": "0",
     }
@@ -974,7 +974,7 @@ def test_apply_batch_preserves_sold_out_status_when_settle_arrives_after_sellout
         "status": "sold_out",
         "settled_at": 1_700_000_104,
         "end_at": 1_700_000_103,
-        "scheduled_end_at": 1_700_086_502,
+        "scheduled_end_at": 1_700_086_503,
         "last_take_at": 1_700_000_103,
         "remaining_available_raw": "0",
     }
@@ -997,11 +997,11 @@ def test_reconcile_round_statuses_expires_live_rounds_without_touching_terminal_
     )
     assert dict(expired_round) == {
         "status": "expired",
-        "end_at": 1_700_086_502,
-        "scheduled_end_at": 1_700_086_502,
+        "end_at": 1_700_086_503,
+        "scheduled_end_at": 1_700_086_503,
     }
     assert (
-        f"round expired chain_id=1 auction={DEFAULT_AUCTION} round_id=1 end_at=1700086502 confirmed_timestamp=1700086503"
+        f"round expired chain_id=1 auction={DEFAULT_AUCTION} round_id=1 end_at=1700086503 confirmed_timestamp=1700086503"
         in "\n".join(record.getMessage() for record in caplog.records)
     )
 
@@ -1039,7 +1039,7 @@ def test_reconcile_round_statuses_repairs_sold_out_settled_round_end_at(tmp_path
         "status": "sold_out",
         "settled_at": 1_700_000_104,
         "end_at": 1_700_000_103,
-        "scheduled_end_at": 1_700_086_502,
+        "scheduled_end_at": 1_700_086_503,
         "last_take_at": 1_700_000_103,
     }
 
@@ -1367,9 +1367,9 @@ def test_expiry_reconciliation_is_reversible_and_does_not_repeat_writes(tmp_path
     end = writer.fetchone("SELECT end_at FROM rounds")[0]
     for timestamp, status in (
         (end - 1, "live"),
-        (end, "live"),
+        (end, "expired"),
         (end + 1, "expired"),
-        (end, "live"),
+        (end, "expired"),
         (end - 1, "live"),
         (end + 1, "expired"),
     ):

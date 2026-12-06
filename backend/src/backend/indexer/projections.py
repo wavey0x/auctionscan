@@ -5,8 +5,8 @@ import logging
 import time
 
 from .facts import _resolve_event_from_token, kick_round, persist_prepared_events, persist_snapshot_facts
-from .auction_params import RawAuctionParams, decode_params
-from .versioning import param_schema_for_version, versions_for_protocol
+from .auction_params import RawAuctionParams, decode_params, yearn_expiry
+from .versioning import param_schema_for_version
 from .types import (
     AuctionSeed,
     AuctionSnapshot,
@@ -640,16 +640,17 @@ def _project_kick(conn, prepared: PreparedEvent) -> None:
     param_schema = param_schema_for_version(event.version)
 
     snapshot_params = _raw_params_from_snapshot(snapshot)
-    decoded = decode_params(
-        param_schema, snapshot_params, want_decimals=_token_decimals(conn, event.chain_id, snapshot.want_token),
-    )
+    want_decimals = _token_decimals(conn, event.chain_id, snapshot.want_token)
+    decoded = decode_params(param_schema, snapshot_params, want_decimals=want_decimals)
     starts_at = event.payload.get("startsAt")
     if starts_at is None:
         # The round starts trading when it is kicked.
         status = "live"
         kicked_at = event.timestamp
-        auction_length = decoded.auction_length_seconds
-        end_at = event.timestamp + auction_length if auction_length is not None else None
+        end_at = yearn_expiry(
+            kicked_at, param_schema, snapshot_params, available_raw=int(initial_available_raw),
+            from_decimals=_token_decimals(conn, event.chain_id, from_token), want_decimals=want_decimals,
+        )
     else:
         # The round trades in a window that opens later; reconciliation opens it.
         status = "scheduled"
@@ -1223,25 +1224,8 @@ def clear_projection_state(conn, chain_id: int) -> None:
     conn.execute("DELETE FROM auctions WHERE chain_id = ?", (chain_id,))
 
 
-def _ended_clause() -> tuple[str, list[str]]:
-    """Whether a round's trading has ended at a timestamp (the `?` parameters, twice).
-
-    A Yearn auction still trades at its last second; a Curve window
-    [startsAt, endsAt) excludes its end.
-    """
-    versions = versions_for_protocol("curve")
-    placeholders = ", ".join("?" for _ in versions)
-    return (
-        "(end_at < ? OR (end_at = ? AND auction_address IN (SELECT a.auction_address FROM auctions a "
-        f"WHERE a.chain_id = rounds.chain_id AND LOWER(a.version) IN ({placeholders}))))",
-        versions,
-    )
-
-
 def reconcile_round_statuses(conn, chain_id: int, confirmed_timestamp: int) -> None:
     """Apply time-driven status changes at an indexed timestamp."""
-    ended, ended_versions = _ended_clause()
-    ended_params = (confirmed_timestamp, confirmed_timestamp, *ended_versions)
     # Open windows first, so a window that has already passed expires below.
     opened = conn.execute(
         "UPDATE rounds SET status = 'live', updated_at = ? WHERE chain_id = ? AND status = 'scheduled' AND kicked_at <= ?",
@@ -1256,10 +1240,9 @@ def reconcile_round_statuses(conn, chain_id: int, confirmed_timestamp: int) -> N
                AND status = 'live'
                AND settled_at IS NULL
                AND (remaining_available_raw <> '0' OR last_take_at IS NULL)
-               AND end_at IS NOT NULL
-               AND {ended}
-            """.format(ended=ended),
-            (chain_id, *ended_params),
+               AND end_at <= ?
+            """,
+            (chain_id, confirmed_timestamp),
         ).fetchall()
     )
     conn.execute(
@@ -1317,10 +1300,9 @@ def reconcile_round_statuses(conn, chain_id: int, confirmed_timestamp: int) -> N
            AND status = 'live'
            AND settled_at IS NULL
            AND (remaining_available_raw <> '0' OR last_take_at IS NULL)
-           AND end_at IS NOT NULL
-           AND {ended}
-        """.format(ended=ended),
-        (_now(), chain_id, *ended_params),
+           AND end_at <= ?
+        """,
+        (_now(), chain_id, confirmed_timestamp),
     )
     # A reorg can move indexed time back across the deadline. Event closures
     # and sold-out inventory remain terminal regardless of that timestamp.
@@ -1332,9 +1314,9 @@ def reconcile_round_statuses(conn, chain_id: int, confirmed_timestamp: int) -> N
            AND status = 'expired'
            AND settled_at IS NULL
            AND (remaining_available_raw <> '0' OR last_take_at IS NULL)
-           AND NOT {ended}
-        """.format(ended=ended),
-        (_now(), chain_id, *ended_params),
+           AND end_at > ?
+        """,
+        (_now(), chain_id, confirmed_timestamp),
     )
     # Likewise a window that has not opened at this time is scheduled again.
     conn.execute(

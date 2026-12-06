@@ -187,9 +187,11 @@ takes and pricing need few per-protocol branches.
   latest stage is authoritative before the window opens, so it also undoes a
   recovery. Collection reads no snapshot for a repeated stage.
 - The round is `scheduled` until its window opens, with `kicked_at` at the
-  window start, and is in no list until then (see API Rule). Windows exclude
-  their end: a Curve round expires at `endsAt`, a Yearn round only after its
-  last second. A round with nothing sold is never `sold_out`.
+  window start, and is in no list until then (see API Rule). The projected
+  `scheduled_end_at` is the first inactive second. Curve expires at `endsAt`.
+  Yearn trades through its configured last second, but 1.0.4 and 1.0.5 expire
+  earlier if the price falls below the minimum or rounds down to zero in want
+  units. A round with nothing sold is never `sold_out`.
 - `Recovered` becomes `AuctionSwept`; only the recovered transfer is excluded
   from takes.
 - Takes stay transfer-derived: one address-less `Transfer` scan by sender

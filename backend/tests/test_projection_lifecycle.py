@@ -314,11 +314,11 @@ def test_sweep_closure_is_independent_of_batch_timing(tmp_path):
     from .test_reorg_runtime import _base_events
 
     for scenario, expected in (
-        ("expired", ("settled", 105, 103, "500")),
+        ("expired", ("settled", 105, 104, "500")),
         ("sold_out", ("sold_out", 105, 104, "0")),
         ("live", ("settled", 105, 105, "500")),
-        ("settled", ("settled", 104, 86502, "500")),
-        ("unmatched", ("live", None, 86502, "500")),
+        ("settled", ("settled", 104, 86503, "500")),
+        ("unmatched", ("live", None, 86503, "500")),
     ):
         events = _base_events()
         if scenario == "expired":
@@ -378,3 +378,29 @@ def test_sweep_closure_is_independent_of_batch_timing(tmp_path):
                     )
             writer.transaction(lambda conn: reconcile_round_statuses(conn, 1, 1700000106))
             assert tuple(writer.fetchone(query)) == wanted, (scenario, mode)
+
+
+def test_weth_bold_round_expires_on_the_first_inactive_step(tmp_path):
+    from dataclasses import replace
+    from backend.indexer.projections import reconcile_round_statuses
+    from backend.indexer.types import TokenMetadata
+
+    writer = Writer(str(tmp_path / "expiry.sqlite3"))
+    # Ethereum round 17 of 0x61C9e1113661C991fb6377B3610804476Dcd9381.
+    kick = make_prepared(
+        event_name="AuctionKicked", tx_nonce=1, block_number=26563960,
+        payload={"from": DEFAULT_FROM_TOKEN, "available": 76000736587243697602},
+        snapshot=make_snapshot(block_number=26563960, starting_price_raw="117028",
+                               minimum_price_raw="1272037881201500000000", step_decay_rate_raw="50"),
+    )
+    kick = replace(kick, token_metadata=(
+        TokenMetadata(1, DEFAULT_FROM_TOKEN, "WETH", "Wrapped Ether", 18),
+        TokenMetadata(1, DEFAULT_WANT_TOKEN, "BOLD", "BOLD", 18),
+    ))
+    writer.transaction(lambda conn: apply_batch(conn, [kick]))
+    cutoff = kick.domain_event.timestamp + 39 * 60
+    for timestamp, expected in [(cutoff - 1, "live"), (cutoff, "expired"), (cutoff - 1, "live")]:
+        writer.transaction(lambda conn: reconcile_round_statuses(conn, 1, timestamp))
+        assert tuple(writer.fetchone("SELECT status, scheduled_end_at, end_at, take_count FROM rounds")) == (
+            expected, cutoff, cutoff, 0,
+        )
